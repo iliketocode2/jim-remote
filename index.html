@@ -142,19 +142,29 @@ function pump() {
   speakTts(item, next);
 }
 
-function playClip(id, done) {
-  const a = clips[id];
-  if (!a) return done();
-  a.currentTime = 0;
-  a.onended = done; a.onerror = done;
-  a.play().catch(done);
-}
-
 function speakTts(text, done) {
   if (!("speechSynthesis" in window)) return done();
   const u = new SpeechSynthesisUtterance(text.replace(/\{|\}/g, ""));
-  u.rate = 1.02; u.onend = done; u.onerror = done;
+  u.rate = 1.02;
+  // iOS sometimes never fires onend; without this watchdog one lost event
+  // would silence every later reply. ~3 words a second, plus slack.
+  let finished = false;
+  const once = () => { if (!finished) { finished = true; clearTimeout(guard); done(); } };
+  const guard = setTimeout(once, 2500 + 400 * text.split(/\s+/).length);
+  u.onend = once; u.onerror = once;
   speechSynthesis.speak(u);
+}
+
+// Same idea for clips: if a clip never ends (stalled load), move on.
+function playClip(id, done) {
+  const a = clips[id];
+  if (!a) return done();
+  let finished = false;
+  const once = () => { if (!finished) { finished = true; clearTimeout(guard); done(); } };
+  const guard = setTimeout(once, ((phrases[id] && phrases[id].seconds) || 4) * 1000 + 2000);
+  a.currentTime = 0;
+  a.onended = once; a.onerror = once;
+  a.play().catch(once);
 }
 
 // ---- MQTT -------------------------------------------------------------------------------
