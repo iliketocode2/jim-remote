@@ -205,6 +205,7 @@ const AUDIO_WAIT_MS = 3000;       // iOS audio "interrupted" after the mic: wait
 // ---- debug log (open the page with ?debug=1) ---------------------------------------------
 const DEBUG = Q.get("debug") === "1";
 const t00 = performance.now();
+window.dbg = s => dbg(s);       // eye.js logs through this (its look scores were missing from the Dec 6 log)
 function dbg(s) {
   window.__jimDebugPush("", s);                 // shown with ?debug=1, and kept for export
   if (window.__jimLog) window.__jimLog.push([Math.round(performance.now()), s]);      // tests read this

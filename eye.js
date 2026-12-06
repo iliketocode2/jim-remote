@@ -36,7 +36,11 @@ const SIDE = 256;                  // MobileCLIP-S0's input: 256x256, RGB / 255,
 
 export const SURE_MARGIN = 0.025;  // best part this much above the second: sure
 export const FLOOR = 0.20;         // best part below this: nothing there
-export const MEMORY_SURE = 0.85;   // a taught photo this similar: that's it
+// Taught parts. 0.85 was set on the board's webcam; on the iPhone a part taught a minute
+// earlier came back at 0.75-0.85 (Dec 6 log: "not sure, the Arduino Uno board or ..."
+// right after teaching it). So 0.82, but only if no other taught part is close behind.
+export const MEMORY_SURE = 0.82;   // a taught photo this similar: that's it
+export const MEMORY_GAP = 0.03;    // ...and this far ahead of the next taught part
 export const MEMORY_MAYBE = 0.75;  // this similar: first guess, but ask
 export const LAST_LOOK_SAME = 0.80;
 // Web examples: each part's score by name gets WEB_WEIGHT x (mean similarity of its
@@ -48,7 +52,7 @@ export const LAST_LOOK_SAME = 0.80;
 export const WEB_K = 3;
 export const WEB_WEIGHT = 0.5;
 export const WEB_SURE_MARGIN = 0.04;
-export const TEACH_FRAMES = 3;
+export const TEACH_FRAMES = 5;      // more angles per "this is a ..." (was 3)
 const TEACH_GAP_MS = 300;
 const LAST_LOOK_MS = 120000;
 const MAX_SKEW_MS = 120000;        // drop requests older (or newer) than this
@@ -150,8 +154,10 @@ export function identify(emb, labels, rows, web = null) {
     const s = dot(r.emb, emb), k = r.label.toLowerCase();
     if (Number.isFinite(s) && !(best.has(k) && best.get(k)[1] >= s)) best.set(k, [r.label, s]);
   }
-  const taught = [...best.values()].sort((a, b) => b[1] - a[1])[0] || null;
-  if (taught && taught[1] >= MEMORY_SURE)
+  const ranked = [...best.values()].sort((a, b) => b[1] - a[1]);
+  const taught = ranked[0] || null;
+  const gap = ranked.length > 1 ? taught[1] - ranked[1][1] : 1;
+  if (taught && taught[1] >= MEMORY_SURE && gap >= MEMORY_GAP)
     return { sure: true, label: taught[0], guesses: [taught[0]], how: "taught", score: r3(taught[1]) };
   const maybe = taught && taught[1] >= MEMORY_MAYBE ? taught : null;
 
@@ -559,7 +565,10 @@ async function run(job) {
     const e = await embedFrame();
     const r = identify(e, S.labels, S.rows, S.web);
     S.lastLook = { emb: e, t: Date.now() };
-    log(`look: ${r.how} ${r.sure ? "sure" : "unsure"} ${r.label || "-"} (${r.score}) [${r.guesses.join(", ")}]`);
+    const taughtTop = S.rows.length ? Math.max(...S.rows.map(row => dot(row.emb, e))).toFixed(3) : "-";
+    log(`look: ${r.how} ${r.sure ? "sure" : "unsure"} ${r.label || "-"} (${r.score}) [${r.guesses.join(", ")}]`
+        + ` | best taught ${taughtTop} | by name ` + rankParts(e, S.labels, S.web).slice(0, 3)
+          .map(([sc, i]) => `${S.labels.parts[i]} ${sc.toFixed(3)}`).join(", "));
     const out = { ok: true, err: null, ...r };
     if (req.photo === "yes" || (req.photo === "if_unsure" && !r.sure)) {
       if (!cameraLive()) throw fail("camera_off", "camera stopped before the photo");
