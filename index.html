@@ -182,6 +182,7 @@
 <script type="module">
 import { Flow, Speaker, DEFAULT_PHRASES } from "./flow.js";
 import { loadVoice } from "./tts.js";
+import { errorText } from "./ort.js";
 
 // ---- settings -----------------------------------------------------------------------
 // The page is served over HTTPS, so it must use the broker's encrypted websocket port
@@ -233,6 +234,9 @@ function audioMode(type) {
 // Everything jim says is one Piper voice made in this page (tts.js), played through one
 // AudioContext that's made on the Start tap and resumed on every later tap.
 let ctx = null, voice = null, voiceLoading = null;
+// Resolves once the voice has loaded or failed. The camera's model waits for it: loading
+// both at once was too much memory for an iPhone (both failed, Dec 6 debug log).
+let voiceSettled = Promise.resolve();
 let phrases = DEFAULT_PHRASES;
 let voiceOn = true;
 try { voiceOn = localStorage.getItem("jimVoice") !== "off"; } catch {}
@@ -316,10 +320,11 @@ async function startVoice() {
       })();
     } catch (e) {
       voice = null;
-      dbg("voice failed: " + (e && e.stack || e));
+      dbg("voice failed: " + errorText(e) + (e && e.cause ? " | cause: " + errorText(e.cause) : ""));
       voicebar(`jim's voice didn't load (${e && e.message || e}). Replies are text only; reload to try again.`, true);
     } finally { voiceLoading = null; }
   })();
+  voiceSettled = voiceLoading.then(() => {}, () => {});
   return voiceLoading;
 }
 let greeted = false;
@@ -676,7 +681,8 @@ function camSet(on) {
     const key = camKey();
     if (!key) { $("caminfo").textContent = "no camera key: jim's requests can't be read without it"; return; }
     camOn = true;
-    withEye(eye => eye.start({ video: $("camvideo"), key, overlay: DEBUG ? $("eyedebug") : null }));
+    // After the voice has loaded (or failed): one big model at a time on a phone.
+    voiceSettled.then(() => { if (camOn) withEye(eye => eye.start({ video: $("camvideo"), key, overlay: DEBUG ? $("eyedebug") : null })); });
   } else {
     camOn = false;
     withEye(eye => eye.stop());
