@@ -47,7 +47,9 @@ function gyroQuat(q, e) {
   const euler = new THREE.Euler(e.beta * d, e.alpha * d, -e.gamma * d, "YXZ");
   q.setFromEuler(euler);
   q.multiply(new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)));     // camera looks out of the screen's back
-  const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  // iOS: window.orientation is the phone's own rotation (0 upright); screen.orientation
+  // can describe the screen instead (emulators report 90 for a portrait phone)
+  const angle = typeof window.orientation === "number" ? window.orientation : (screen.orientation && screen.orientation.angle) || 0;
   q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -angle * d));
   return q;
 }
@@ -249,11 +251,12 @@ export class ARView {
     let found = null;
     // detect only on a new camera frame (~30 fps, rAF is 60), and every other new frame
     // if detection is slow (a busy, textured table): keeps touch and drawing smooth
+    // (and at least every 150 ms in case a browser doesn't advance currentTime on a live stream)
     const t = v.currentTime;
-    const newFrame = t === undefined || t !== this.lastFrameT;
+    const newFrame = t === undefined || t !== this.lastFrameT || now - (this.lastDetectAt || 0) > 150;
     this.skip = this.lastDetectMs > 30 ? !this.skip : false;
     if (v.readyState >= 2 && v.videoWidth && !this.dragging && newFrame && !this.skip) {
-      this.lastFrameT = t;
+      this.lastFrameT = t; this.lastDetectAt = now;
       const t0 = performance.now();
       this.detectCtx.drawImage(v, 0, 0, this.W, this.H);
       const img = this.detectCtx.getImageData(0, 0, this.W, this.H);
