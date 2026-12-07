@@ -88,6 +88,10 @@
     padding: 6px; background: var(--bg); border-radius: 6px; }
   .plan summary { font-size: 14px; color: var(--accent); }
   .plan a { color: var(--accent); }
+  .plan .stlinfo { font-size: 12px; opacity: .75; margin-top: 2px; }
+  .plan .stlrow { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; flex-wrap: wrap; }
+  .plan .stlrow button { font-size: 13px; padding: 5px 10px; }
+  .plan .stlrow a { font-size: 12px; }
 
   /* voice-memo bubble shown while you hold the talk button */
   .memo { align-self: flex-end; background: var(--you); max-width: 85%; min-width: 210px; padding: 10px 12px;
@@ -183,6 +187,7 @@
 import { Flow, Speaker, DEFAULT_PHRASES } from "./flow.js";
 import { loadVoice } from "./tts.js";
 import { errorText } from "./ort.js";
+import { prepare as prepareSTL, shareableFile } from "./stl.js?v=1";
 
 // ---- settings -----------------------------------------------------------------------
 // The page is served over HTTPS, so it must use the broker's encrypted websocket port
@@ -415,6 +420,7 @@ function connect() {
 }
 
 // ---- build plans (topic .../plan): shown, not spoken (jim's reply says the summary) --------
+window.showPlan = p => showPlan(p);    // for tests and the debug console
 function showPlan(p) {
   if (!p || typeof p !== "object") return;
   const d = document.createElement("div");
@@ -436,10 +442,56 @@ function showPlan(p) {
     el("p", "Parts to print").style.fontWeight = "600";
     const l = el("ul");
     for (const s of p.stl) {
+      if (!s || typeof s !== "object") continue;
       const li = el("li", null, l);
-      const a = el("a", s.name || s.file, li);
-      if (typeof s.file === "string" && /^cad\/[\w.-]+\.stl$/.test(s.file)) a.href = s.file;
+      el("b", String(s.name || s.file || "part").replace(/_/g, " "), li);
       if (s.why) li.appendChild(document.createTextNode(" - " + s.why));
+      // the STL is made here, sized from the plan's params (stl.js); built shortly after
+      // the plan shows, so the tap on Share has the file ready (iOS needs share() right
+      // inside the tap, with no slow work first)
+      const info = el("div", "making the file...", li);
+      info.className = "stlinfo";
+      const row = el("div", null, li);
+      row.className = "stlrow";
+      const standard = typeof s.file === "string" && /^cad\/[\w.-]+\.stl$/.test(s.file) ? s.file : null;
+      let prep = null;
+      const ready = () => prep || (prep = prepareSTL(s));
+      setTimeout(() => {
+        const r = ready();
+        if (!r.ok) {
+          dbg(`stl ${s.name}: ${r.error}`);
+          info.textContent = standard ? "standard size only:" : "couldn't make this part";
+          if (standard) { const a = el("a", "download", row); a.href = standard; a.download = ""; }
+          return;
+        }
+        info.textContent = `${r.label} · ${r.kb} KB`;
+        if (shareableFile(r, navigator, File)) {
+          const b = el("button", "Share / Save", row);
+          b.onclick = async () => {
+            const f = shareableFile(ready(), navigator, File);      // synchronous: the tap still counts
+            if (!f) return;
+            b.disabled = true;
+            try { await navigator.share({ files: [f], title: f.name }); }
+            catch (e) { if (e && e.name !== "AbortError") dbg(`share stl: ${e.name}: ${e.message}`); }
+            finally { b.disabled = false; }
+          };
+        }
+        const dl = el("button", "Download", row);
+        dl.onclick = () => {
+          const r2 = ready();
+          // octet-stream so Safari saves it instead of trying to preview it
+          const url = URL.createObjectURL(new Blob([r2.bytes], { type: "application/octet-stream" }));
+          const a = document.createElement("a");
+          a.href = url; a.download = r2.filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);   // revoking sooner breaks iOS downloads
+          dbg(`stl saved ${r2.filename} (${r2.kb} KB)`);
+        };
+        if (standard) {
+          const a = el("a", "standard size", row);
+          a.href = standard; a.download = "";
+        }
+      }, 0);
     }
   }
   if (p.code && p.code.text) {
