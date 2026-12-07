@@ -13,6 +13,8 @@ const PREFIXES = [
   "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/",
   "https://huggingface.co/diffusionstudio/piper-voices/resolve/main/en/en_US/lessac/",
   "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/",   // eye.js (the camera model)
+  "https://cdn.jsdelivr.net/npm/three@0.170.0/build/",                // ar.js (the AR view); added without
+                                                                      // bumping CACHE, so the voice isn't re-downloaded
 ];
 
 self.addEventListener("install", () => self.skipWaiting());

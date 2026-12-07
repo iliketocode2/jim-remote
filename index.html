@@ -88,6 +88,7 @@
     padding: 6px; background: var(--bg); border-radius: 6px; }
   .plan summary { font-size: 14px; color: var(--accent); }
   .plan a { color: var(--accent); }
+  .plan .arbutton { margin: 6px 0 4px; font-size: 14px; padding: 8px 14px; font-weight: 600; }
   .plan .stlinfo { font-size: 12px; opacity: .75; margin-top: 2px; }
   .plan .stlrow { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; flex-wrap: wrap; }
   .plan .stlrow button { font-size: 13px; padding: 5px 10px; }
@@ -131,6 +132,24 @@
     border: 2px dashed rgba(255, 255, 255, 0.75); border-radius: 4px; pointer-events: none; }
   #eyedebug { position: absolute; left: 4px; top: 4px; margin: 0; padding: 3px 5px; border-radius: 6px;
     font: 10px/1.3 ui-monospace, Menlo, monospace; color: #fff; background: rgba(0, 0, 0, 0.55); pointer-events: none; }
+  /* AR view (ar.js): the camera box goes full screen; video and 3D canvas share the
+     same cover crop so the robot lines up with the video */
+  .camwrap.ar { position: fixed; inset: 0; width: 100vw !important; height: 100vh; height: 100dvh;
+    aspect-ratio: auto !important; border-radius: 0; z-index: 20; margin: 0; }
+  .camwrap.ar video, .camwrap.ar .arcanvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .camwrap.ar .cropbox, .camwrap.ar #eyedebug { display: none; }
+  .arui { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between;
+    padding: calc(env(safe-area-inset-top) + 8px) 10px calc(env(safe-area-inset-bottom) + 10px); touch-action: none;
+    -webkit-user-select: none; user-select: none; color: #fff; }
+  .artop { display: flex; align-items: center; gap: 8px; }
+  .artitle { flex: 1; font-weight: 600; font-size: 15px; text-shadow: 0 1px 3px #000; }
+  .arclose { width: 40px; height: 40px; border-radius: 20px; border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; }
+  .arstatus, .arlabel { align-self: center; max-width: 92%; text-align: center; font-size: 13px; padding: 6px 10px;
+    border-radius: 10px; background: rgba(0,0,0,.55); margin-top: 6px; }
+  .arlabel { background: rgba(255,138,31,.92); color: #111; font-weight: 600; margin-top: auto; margin-bottom: 8px; }
+  .arbar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .arbtn { font-size: 13px; padding: 8px 12px; border-radius: 10px; border: none; background: rgba(0,0,0,.6);
+    color: #fff; text-decoration: none; }
   #caminfo { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: center; }
   .camopts { font-size: 12px; color: var(--muted); text-align: center; margin-top: 2px; }
   #debugbar { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 0 0; border-top: 1px solid var(--line); }
@@ -188,6 +207,7 @@ import { Flow, Speaker, DEFAULT_PHRASES } from "./flow.js";
 import { loadVoice } from "./tts.js";
 import { errorText } from "./ort.js";
 import { prepare as prepareSTL, shareableFile } from "./stl.js?v=1";
+import { ARView, canShow as canShowAR, loadLibs as loadARLibs } from "./ar.js?v=1";
 
 // ---- settings -----------------------------------------------------------------------
 // The page is served over HTTPS, so it must use the broker's encrypted websocket port
@@ -421,6 +441,21 @@ function connect() {
 
 // ---- build plans (topic .../plan): shown, not spoken (jim's reply says the summary) --------
 window.showPlan = p => showPlan(p);    // for tests and the debug console
+let arv = null;
+function arView() {
+  // The AR button never pops the camera-key prompt (iOS is already showing the motion
+  // prompt from the same tap): with no key the view opens as a preview over black.
+  if (!arv) arv = new ARView({ wrap: document.querySelector(".camwrap"), video: $("camvideo"), log: dbg,
+    ensureCamera: () => {
+      if (camOn) return "on";
+      if (!storedCamKey()) return "nokey";
+      camSet(true);
+      return camOn ? "started" : "failed";
+    },
+    releaseCamera: () => camSet(false) });
+  window.jimAR = arv;
+  return arv;
+}
 function showPlan(p) {
   if (!p || typeof p !== "object") return;
   const d = document.createElement("div");
@@ -493,6 +528,13 @@ function showPlan(p) {
         }
       }, 0);
     }
+  }
+  // see the whole robot, printed parts and all, in the camera feed (ar.js)
+  if (canShowAR(p)) {
+    const b = el("button", "See it in AR");
+    b.className = "arbutton";
+    b.onclick = () => arView().open(p);
+    loadARLibs().catch(e => dbg("ar libs: " + e.message));          // warm up, so the tap opens fast
   }
   if (p.code && p.code.text) {
     const det = el("details");
