@@ -6,7 +6,7 @@
 // wheels, the servo body, jim) are plain boxes and cylinders at their real size,
 // so the engineer sees the whole robot, not just the printed bits.
 // Pure module, no DOM: tests/test_ar.mjs runs it in node.
-import { buildPart, clampParams, SERVOS } from "./stl.js?v=1";
+import { buildPart, clampParams, SERVOS, TT_AXIS_H } from "./stl.js?v=2";
 
 // ── 4x4 matrices, column-major (three.js Matrix4.fromArray order) ───────────
 export const I4 = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -51,9 +51,9 @@ function car(plan, stl) {
   const mountP = clampParams("tt_motor_mount", stl.tt_motor_mount?.params);
   const PX = plateP.nx * 8, PY = plateP.ny * 8, PT = 3.2;
   const out = [part("chassis plate", "chassis_plate", plateP, T(-PX / 2, -PY / 2, 0))];
-  // A mount: base x 0..40, y 0..16, z 0..3; wall y 0..3 up to z 27; the motor bolts on the
+  // A mount: base x 0..40, y 0..16, z 0..3; wall y 0..3 up to z 30; the motor bolts on the
   // wall's outer face (y < 0). Left mount: wall on the plate's -y edge near the back (-x).
-  const axisZ = PT + 3 + 22.5 / 2;                      // motor axle height above the table
+  const axisZ = PT + TT_AXIS_H;                         // motor axle height above the table (before the lift)
   // The same bracket is printed twice; the right one is turned 180 degrees about z, which
   // puts its shaft hole at 40 - 11.2 from its other end. So the two brackets are offset
   // to share one axle line at x = axleX (as the printed parts must be assembled), and the
@@ -72,7 +72,8 @@ function car(plan, stl) {
     out.push(wheel);
   }
   // wheels stand on the table, so the plate rides `gap` mm up; a caster (drawn as a
-  // ball-sized roller) fills that gap under the front
+  // ball-sized roller) fills that gap under the front: 32.5 - (3.2 + 16.5) = 12.8 mm, about
+  // a 1/2" ball caster (tests/test_ar.mjs checks it stays a real gap)
   const gap = WHEEL.d / 2 - axisZ;
   out.push(cyl("caster", gap, 12, chain(T(PX / 2 - 10, 0, -gap / 2), Rx(90)), COLORS.metal));
   // battery between the motor mounts at the back (above their bases), jim at the front;

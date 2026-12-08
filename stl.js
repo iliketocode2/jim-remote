@@ -244,11 +244,13 @@ export function toBinarySTL(shells, name) {
 
 const HOLE_D = { type: "float", min: 4.6, max: 5.2, step: 0.1, def: LEGO_HOLE };
 
-// SG90-class servo bodies (mm): body, tab screw span, screw size, screw rows
+// SG90-class servo bodies (mm): body, tab screw span, screw size, screw rows.
+// SG90/MG90S tabs take the servo's M2 self-tappers in 2 mm pilots; the MG996R's
+// four tabs take M3 bolts with nuts through 3.4 mm clearance holes.
 export const SERVOS = {
   sg90: { label: "SG90", body_l: 22.5, body_w: 12.2, span: 27.5, screw_d: 2.0, cell: 3.0, rows: [0] },
   mg90s: { label: "MG90S", body_l: 22.8, body_w: 12.2, span: 27.8, screw_d: 2.0, cell: 3.0, rows: [0] },
-  mg996r: { label: "MG996R", body_l: 40.7, body_w: 19.7, span: 49.5, screw_d: 3.0, cell: 4.0, rows: [-5, 5] },
+  mg996r: { label: "MG996R", body_l: 40.7, body_w: 19.7, span: 49.5, screw_d: 3.4, cell: 4.0, rows: [-5, 5] },
 };
 
 export const LIMITS = {
@@ -295,7 +297,7 @@ function servoMount({ servo, hole_d }) {
   const S = SERVOS[servo];
   const t = 2.5, clear = 0.4;
   const W = Math.round((S.body_w + clear + 11.4) * 1e6) / 1e6;     // 24 for an SG90
-  const k = Math.ceil((S.span + 19) / 16);                           // Technic holes k pitches from the centre
+  const k = Math.ceil((S.span + 19) / 16);                           // Technic holes k pitches from the center
   const L = 16 * k + 8;                                              // 56 for an SG90
   const mid = L - 22;
   const end = (L - mid) / 2 + 0.5;
@@ -311,11 +313,14 @@ function servoMount({ servo, hole_d }) {
   return { shells: [left, middle, right], want: [L, W, t] };
 }
 
-// L-bracket: base pins to the chassis, the wall bolts to a yellow TT gear motor
+// L-bracket: base pins to the chassis, the wall bolts to a yellow TT gear motor.
+// The shaft axis sits 16.5 mm up so the lower M3 head / nut (6.35 mm across a
+// nut's corners) clears the base top by >= 0.8 mm even at slot_dy 9.5.
+export const TT_AXIS_H = 16.5;   // motor shaft height above the mount's underside
 function ttMotorMount({ slot_dy, hole_d }) {
-  const L = 40, baseW = 16, t = 3, wallH = 27;
+  const L = 40, baseW = 16, t = 3, wallH = 30;
   const base = slab(L, baseW, t, [0, 1, 2].map((k) => [12 + LEGO_PITCH * k, baseW / 2 + 2, hole_d, 6.4]));
-  const shaftX = 11.2, axisH = t + 22.5 / 2;
+  const shaftX = 11.2, axisH = TT_AXIS_H;
   const slotX = 29, slotW = 3.4, slotL = 6;
   const slots = [-1, 1].map((s) => [slotX - slotL / 2, axisH + s * slot_dy - slotW / 2, slotX + slotL / 2, axisH + s * slot_dy + slotW / 2]);
   const wall = move(rotX90(slab(L, wallH, t, [[shaftX, axisH, 7.0]], slots)), 0, t);
@@ -326,7 +331,9 @@ function ttMotorMount({ slot_dy, hole_d }) {
 // Technic holes along both ends (a longer beam is the waving arm)
 function hornAdapter({ arm_pitches: k, hole_d }) {
   const L = 16 * k + 8, W = 8, t = 3.2;
-  const arm = 4.9, wid = 1.9, mid = 24;
+  // axle cross = LEGO's 4.8 x 1.8 + 0.2 mm, plus whatever the fit setting adds to the pin
+  // holes (hole_d 4.8 -> 5.0 x 2.0; a printer that needs 5.0 mm pin holes gets 5.2 x 2.2)
+  const arm = round6(hole_d + 0.2), wid = round6(hole_d - 2.8), mid = 24;
   const cx = mid / 2, cy = W / 2;
   const cross = [[cx - arm / 2, cy - wid / 2, cx + arm / 2, cy + wid / 2],
                  [cx - wid / 2, cy + wid / 2, cx + wid / 2, cy + arm / 2],

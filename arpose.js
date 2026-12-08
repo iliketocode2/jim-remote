@@ -148,3 +148,16 @@ export const MARKER_MM = 80;          // fits on any sheet of paper; readable fr
 export function svgWidthMm(blackMm) {
   return blackMm * 10 / 8;
 }
+
+// marker.html: which size to draw, and whether to remember it for the AR view.
+// ?mm=N (20..250) draws N mm and stores it; without ?mm the page draws the size the AR
+// view already uses (stored), or the default, and stores nothing (so a size typed in
+// the AR view, or an earlier ?mm, isn't overwritten just by opening the page).
+export function markerPageSize(search, stored) {
+  const q = new URLSearchParams(search || "").get("mm");
+  const asked = q == null || q.trim() === "" ? NaN : Number(q);
+  if (Number.isFinite(asked) && asked >= 20 && asked <= 250) return { mm: asked, store: true };
+  const s = Number(stored);
+  if (stored != null && stored !== "" && Number.isFinite(s) && s >= 10 && s <= 400) return { mm: s, store: false };
+  return { mm: MARKER_MM, store: false };
+}

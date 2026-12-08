@@ -10,16 +10,16 @@
 //    turn it, pinch to zoom.
 // Tap a part to see what it is. The plan's parts come from assembly.js; printed
 // parts are the STLs made by stl.js from the plan's params.
-import { assemble, extent, chain, T as Tm, Rz } from "./assembly.js?v=1";
-import * as P from "./arpose.js?v=1";
-import { describe } from "./stl.js?v=1";
+import { assemble, extent, chain, T as Tm, Rz } from "./assembly.js?v=2";
+import * as P from "./arpose.js?v=2";
+import { describe } from "./stl.js?v=2";
 
 const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js";
 const ARUCO = ["svd.js", "posit1.js", "cv.js", "aruco.js"];
 const DETECT_MAX = 640;          // detection image long side (px): the full camera frame on an iPhone (640x480)
 const LOST_MS = 400;             // keep the last marker pose this long before falling back
 
-let THREE = null, libs = null;
+let THREE = null, libs = null, threeP = null;
 
 function loadScript(src) {
   return new Promise((ok, bad) => {
@@ -30,15 +30,74 @@ function loadScript(src) {
   });
 }
 
+// three.js alone (the per-part preview needs no marker detection). Resolves to the module.
+export function loadThree() {
+  if (!threeP) {
+    threeP = import(THREE_URL).then((m) => { THREE = m; return m; });
+    threeP.catch(() => { threeP = null; });       // let a later tap retry
+  }
+  return threeP;
+}
+
 export function loadLibs() {
   if (!libs) {
     libs = (async () => {
       if (!window.AR || !window.POS) for (const f of ARUCO) await loadScript(`vendor/js-aruco2/${f}?v=1`);
-      THREE = await import(THREE_URL);
+      await loadThree();
     })();
     libs.catch(() => { libs = null; });           // let a later tap retry
   }
   return libs;
+}
+
+// stl.js shells (Float32Arrays of triangle corners, xyz xyz ...) -> one Float32Array
+export function flattenShells(shells) {
+  const n = shells.reduce((c, s) => c + s.length, 0);
+  const pos = new Float32Array(n);
+  let o = 0;
+  for (const s of shells) { pos.set(s, o); o += s.length; }
+  return pos;
+}
+
+// ... -> a three.js BufferGeometry with normals (used by the AR view and the part preview)
+export function shellsGeometry(three, shells) {
+  const geo = new three.BufferGeometry();
+  geo.setAttribute("position", new three.BufferAttribute(flattenShells(shells), 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Keep the screen on (AR is hands-busy: you hold the phone over the table). The lock is
+// dropped by the browser whenever the page is hidden, so it's asked for again when the
+// page comes back. Fails silently where there's no Wake Lock API (older iOS).
+export class ScreenWake {
+  constructor(nav = globalThis.navigator, doc = globalThis.document, log = () => {}) {
+    this.nav = nav; this.doc = doc; this.log = log; this.on = false; this.lock = null;
+    this.onVis = () => { if (this.on && this.doc.visibilityState === "visible" && (!this.lock || this.lock.released)) this.request(); };
+  }
+  async request() {
+    try {
+      const wl = this.nav && this.nav.wakeLock;
+      if (!wl || typeof wl.request !== "function") return null;
+      const lock = await wl.request("screen");
+      if (!this.on) { lock.release().catch(() => {}); return null; }     // closed while asking
+      this.lock = lock;
+      return lock;
+    } catch (e) { this.log(`wake lock: ${e && e.name}`); return null; }
+  }
+  start() {
+    if (this.on) return;
+    this.on = true;
+    this.doc?.addEventListener?.("visibilitychange", this.onVis);
+    this.request();
+  }
+  stop() {
+    if (!this.on) return;
+    this.on = false;
+    this.doc?.removeEventListener?.("visibilitychange", this.onVis);
+    const l = this.lock; this.lock = null;
+    if (l && !l.released) Promise.resolve().then(() => l.release()).catch(() => {});
+  }
 }
 
 // ── gyro: DeviceOrientation -> camera quaternion (y up world) ────────────────
@@ -55,9 +114,11 @@ function gyroQuat(q, e) {
 }
 
 export class ARView {
-  constructor({ wrap, video, log = () => {}, ensureCamera = () => "on", releaseCamera = () => {} }) {
+  constructor({ wrap, video, log = () => {}, ensureCamera = () => "on", releaseCamera = () => {}, onOpen = () => {}, onClose = () => {} }) {
     this.wrap = wrap; this.video = video; this.log = log;
     this.ensureCamera = ensureCamera; this.releaseCamera = releaseCamera;
+    this.onOpen = onOpen; this.onClose = onClose;
+    this.wakeLock = new ScreenWake(navigator, document, log);
     this.open_ = false; this.gen = 0;
   }
 
@@ -72,7 +133,10 @@ export class ARView {
     const gen = ++this.gen;                  // a close + reopen while three.js loads must not build twice
     this.open_ = true;
     this.plan = plan; this.items = items;
+    try { this.onOpen(); } catch (e) { this.log(`ar onOpen: ${e.message}`); }
+    // the camera starts right here, inside the tap (iOS), without waiting for anything else
     this.camera_ = this.ensureCamera();      // "on" | "started" | "nokey" | "failed"
+    this.wakeLock.start();
     // the camera box lives in a panel that's hidden while the camera is off: show it while AR is open
     this.unhid = [];
     for (let e = this.wrap.parentElement; e; e = e.parentElement) if (e.hidden) { e.hidden = false; this.unhid.push(e); }
@@ -171,13 +235,7 @@ export class ARView {
   meshFor(it) {
     let geo;
     if (it.kind === "part") {
-      const n = it.shells.reduce((c, s) => c + s.length, 0);
-      const pos = new Float32Array(n);
-      let o = 0;
-      for (const s of it.shells) { pos.set(s, o); o += s.length; }
-      geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      geo.computeVertexNormals();
+      geo = shellsGeometry(THREE, it.shells);
     } else if (it.kind === "box") {
       geo = new THREE.BoxGeometry(...it.size);
     } else {
@@ -409,6 +467,7 @@ export class ARView {
   close() {
     if (!this.open_) return;
     this.open_ = false;
+    this.wakeLock.stop();
     cancelAnimationFrame(this.raf);
     if (this.onOrient) window.removeEventListener("deviceorientation", this.onOrient);
     if (this.onResize) window.removeEventListener("resize", this.onResize);
@@ -422,6 +481,7 @@ export class ARView {
     for (const e of this.unhid || []) e.hidden = true;     // as it was: the camera panel stays hidden if it was
     this.unhid = [];
     if (this.camera_ === "started") this.releaseCamera();  // we turned the camera on just for AR
+    try { this.onClose(); } catch (e) { this.log(`ar onClose: ${e.message}`); }
   }
 }
 
